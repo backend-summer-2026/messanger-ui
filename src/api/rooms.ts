@@ -15,6 +15,7 @@ export type RoomList = {
 export type RoomMember = {
   id: number;
   username: string;
+  avatar: string | null;
 };
 
 export function getRooms() {

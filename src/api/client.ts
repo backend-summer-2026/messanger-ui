@@ -1,5 +1,17 @@
 const API_URL = import.meta.env.VITE_API_URL as string;
 
+// Backend media yo'llarini nisbiy qaytaradi ("media/x.jpg", "static/avatar.webp"),
+// shuning uchun to'liq URL'ni shu yerda yasaymiz — localhost ham, ngrok ham ishlaydi.
+const MEDIA_BASE = API_URL.replace(/\/api\/?$/, "");
+
+export const DEFAULT_AVATAR_URL = `${MEDIA_BASE}/static/avatar.webp`;
+
+export function mediaUrl(path?: string | null): string | null {
+  if (!path) return null;
+  if (/^https?:\/\//.test(path)) return path;
+  return `${MEDIA_BASE}/${path.replace(/^\//, "")}`;
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -23,7 +35,11 @@ export async function apiRequest<T>(
     "ngrok-skip-browser-warning": "true",
   };
 
-  if (body !== undefined) {
+  const isFormData = body instanceof FormData;
+
+  // FormData'da Content-Type'ni qo'lda qo'yib bo'lmaydi — brauzer uni
+  // multipart boundary bilan birga o'zi qo'yishi kerak.
+  if (body !== undefined && !isFormData) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -37,7 +53,7 @@ export async function apiRequest<T>(
   const response = await fetch(`${API_URL}${path}`, {
     method,
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: isFormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   if (!response.ok) {

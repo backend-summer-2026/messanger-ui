@@ -1,12 +1,16 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import * as authApi from "../api/auth";
+import { ApiError } from "../api/client";
 
 type AuthContextValue = {
   username: string | null;
+  userId: number | null;
+  avatar: string | null;
   isAuthenticated: boolean;
   login: (username: string, password: string) => Promise<void>;
   register: (username: string, password: string, confirm: string) => Promise<void>;
   logout: () => void;
+  setAvatar: (avatar: string | null) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -15,12 +19,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string | null>(() =>
     localStorage.getItem("username"),
   );
+  const [userId, setUserId] = useState<number | null>(null);
+  const [avatar, setAvatar] = useState<string | null>(null);
+
+  const logout = useCallback(() => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    setUsername(null);
+    setUserId(null);
+    setAvatar(null);
+  }, []);
+
+  // /auth/users/me haqiqiy id va avatarni beradi — login'da yozilgan
+  // username'ga tayanish o'rniga shundan foydalanamiz.
+  const loadMe = useCallback(async () => {
+    if (!localStorage.getItem("token")) return;
+    try {
+      const me = await authApi.getMe();
+      setUserId(me.id);
+      setUsername(me.username);
+      setAvatar(me.avatar);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) logout();
+    }
+  }, [logout]);
+
+  useEffect(() => {
+    loadMe();
+  }, [loadMe]);
 
   async function login(username: string, password: string) {
     const { token } = await authApi.login(username, password);
     localStorage.setItem("token", token);
     localStorage.setItem("username", username);
     setUsername(username);
+    await loadMe();
   }
 
   async function register(username: string, password: string, confirm: string) {
@@ -28,15 +61,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await login(username, password);
   }
 
-  function logout() {
-    localStorage.removeItem("token");
-    localStorage.removeItem("username");
-    setUsername(null);
-  }
-
   return (
     <AuthContext.Provider
-      value={{ username, isAuthenticated: username !== null, login, register, logout }}
+      value={{
+        username,
+        userId,
+        avatar,
+        isAuthenticated: username !== null,
+        login,
+        register,
+        logout,
+        setAvatar,
+      }}
     >
       {children}
     </AuthContext.Provider>

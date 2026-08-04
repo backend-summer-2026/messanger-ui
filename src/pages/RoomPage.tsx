@@ -1,16 +1,26 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { getRoom, getRoomMembers, type Room, type RoomMember } from "../api/rooms";
 import { getMessages, sendMessage, type Message } from "../api/messages";
-import { ApiError } from "../api/client";
+import { ApiError, mediaUrl } from "../api/client";
+import { Avatar } from "../components/Avatar";
 
 const POLL_INTERVAL_MS = 3000;
+const VISIBLE_MEMBER_AVATARS = 5;
 
 export function RoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
   const id = Number(roomId);
-  const { username } = useAuth();
+  const { userId } = useAuth();
 
   const [room, setRoom] = useState<Room | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
@@ -19,12 +29,26 @@ export function RoomPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [text, setText] = useState("");
+  const [image, setImage] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
-  const currentUserId = members.find((member) => member.username === username)?.id;
-  const memberNames = new Map(members.map((member) => [member.id, member.username]));
+  const membersById = useMemo(
+    () => new Map(members.map((member) => [member.id, member])),
+    [members],
+  );
+
+  // tanlangan rasm uchun preview; komponent almashganda URL bo'shatiladi
+  const imagePreview = useMemo(
+    () => (image ? URL.createObjectURL(image) : null),
+    [image],
+  );
+  useEffect(() => {
+    if (!imagePreview) return;
+    return () => URL.revokeObjectURL(imagePreview);
+  }, [imagePreview]);
 
   const loadMessages = useCallback(async () => {
     if (!Number.isFinite(id)) return;
@@ -33,6 +57,15 @@ export function RoomPage() {
       setMessages(data.messages);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Xabarlarni yuklab bo'lmadi.");
+    }
+  }, [id]);
+
+  const loadMembers = useCallback(async () => {
+    if (!Number.isFinite(id)) return;
+    try {
+      setMembers(await getRoomMembers(id));
+    } catch {
+      // a'zolar ro'yxati yangilanmasa xabarlar baribir ko'rinaveradi
     }
   }, [id]);
 
@@ -66,23 +99,36 @@ export function RoomPage() {
 
   useEffect(() => {
     if (!Number.isFinite(id)) return;
-    const interval = setInterval(loadMessages, POLL_INTERVAL_MS);
+    const interval = setInterval(() => {
+      loadMessages();
+      // yangi a'zolarning avatari ham ko'rinishi uchun
+      loadMembers();
+    }, POLL_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [id, loadMessages]);
+  }, [id, loadMessages, loadMembers]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  function handleImageChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0] ?? null;
+    // input'ni tozalaymiz, aks holda bir xil faylni qayta tanlab bo'lmaydi
+    event.target.value = "";
+    setImage(file);
+  }
+
   async function handleSend(event: FormEvent) {
     event.preventDefault();
-    if (!text.trim()) return;
+    const trimmed = text.trim();
+    if (!trimmed && !image) return;
 
     setSending(true);
     setError(null);
     try {
-      await sendMessage(id, text.trim());
+      await sendMessage(id, trimmed, image);
       setText("");
+      setImage(null);
       await loadMessages();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Xabar yuborib bo'lmadi.");
@@ -106,7 +152,24 @@ export function RoomPage() {
               {room ? room.name : "Yuklanmoqda..."}
             </h1>
           </div>
-          <span className="text-sm text-slate-500">{members.length} a'zo</span>
+          <div className="flex items-center gap-2" title={`${members.length} a'zo`}>
+            <div className="flex -space-x-2">
+              {members.slice(0, VISIBLE_MEMBER_AVATARS).map((member) => (
+                <Avatar
+                  key={member.id}
+                  src={member.avatar}
+                  username={member.username}
+                  size="sm"
+                  className="ring-2 ring-white"
+                />
+              ))}
+            </div>
+            {members.length > VISIBLE_MEMBER_AVATARS && (
+              <span className="text-sm text-slate-500">
+                +{members.length - VISIBLE_MEMBER_AVATARS}
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
@@ -122,23 +185,38 @@ export function RoomPage() {
                 <p className="text-sm text-slate-500">Hozircha xabarlar yo'q. Birinchi bo'lib yozing!</p>
               ) : (
                 messages.map((message) => {
-                  const own = message.user_id === currentUserId;
+                  const own = message.user_id === userId;
+                  const sender = membersById.get(message.user_id);
+                  const senderName = sender?.username ?? `#${message.user_id}`;
+                  const imageSrc = mediaUrl(message.image);
+
                   return (
                     <div
                       key={message.id}
-                      className={`flex flex-col ${own ? "items-end" : "items-start"}`}
+                      className={`flex items-end gap-2 ${own ? "flex-row-reverse" : "flex-row"}`}
                     >
-                      <span className="mb-1 text-xs text-slate-400">
-                        {memberNames.get(message.user_id) ?? `#${message.user_id}`}
-                      </span>
-                      <div
-                        className={`max-w-xs rounded-2xl px-4 py-2 text-sm ${
-                          own
-                            ? "bg-indigo-600 text-white"
-                            : "bg-slate-100 text-slate-800"
-                        }`}
-                      >
-                        {message.text}
+                      <Avatar src={sender?.avatar} username={senderName} size="sm" />
+                      <div className={`flex flex-col ${own ? "items-end" : "items-start"}`}>
+                        <span className="mb-1 text-xs text-slate-400">{senderName}</span>
+                        <div
+                          className={`max-w-xs space-y-2 rounded-2xl px-4 py-2 text-sm sm:max-w-sm ${
+                            own
+                              ? "bg-indigo-600 text-white"
+                              : "bg-slate-100 text-slate-800"
+                          }`}
+                        >
+                          {imageSrc && (
+                            <a href={imageSrc} target="_blank" rel="noreferrer">
+                              <img
+                                src={imageSrc}
+                                alt={message.text ?? "rasm"}
+                                loading="lazy"
+                                className="max-h-64 w-full rounded-lg object-cover"
+                              />
+                            </a>
+                          )}
+                          {message.text && <p className="whitespace-pre-wrap">{message.text}</p>}
+                        </div>
                       </div>
                     </div>
                   );
@@ -147,7 +225,40 @@ export function RoomPage() {
               <div ref={bottomRef} />
             </div>
 
+            {imagePreview && (
+              <div className="mt-4 flex items-center gap-3 rounded-lg border border-slate-200 bg-white p-2">
+                <img
+                  src={imagePreview}
+                  alt="tanlangan rasm"
+                  className="h-16 w-16 rounded object-cover"
+                />
+                <span className="flex-1 truncate text-sm text-slate-600">{image?.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setImage(null)}
+                  className="rounded-lg px-2 py-1 text-sm text-slate-500 transition hover:bg-slate-100"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <form onSubmit={handleSend} className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                title="Rasm biriktirish"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-slate-600 transition hover:bg-slate-100"
+              >
+                📎
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/gif"
+                onChange={handleImageChange}
+                className="hidden"
+              />
               <input
                 type="text"
                 placeholder="Xabar yozing..."
@@ -157,7 +268,7 @@ export function RoomPage() {
               />
               <button
                 type="submit"
-                disabled={sending}
+                disabled={sending || (!text.trim() && !image)}
                 className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
               >
                 Yuborish

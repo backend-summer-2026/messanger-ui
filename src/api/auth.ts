@@ -3,6 +3,7 @@ import { apiRequest } from "./client";
 export type User = {
   id: number;
   username: string;
+  avatar: string | null;
 };
 
 export type Token = {
@@ -20,5 +21,20 @@ export function login(username: string, password: string) {
   return apiRequest<Token>("/auth/login", {
     method: "POST",
     body: { username, password },
+  });
+}
+
+export function getMe() {
+  return apiRequest<User>("/auth/users/me", { auth: true });
+}
+
+export function uploadAvatar(file: File) {
+  const body = new FormData();
+  body.append("avatar", file);
+
+  return apiRequest<User>("/auth/users/upload-avatar", {
+    method: "POST",
+    body,
+    auth: true,
   });
 }

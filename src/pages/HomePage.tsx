@@ -1,11 +1,13 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { getRooms, createRoom, type Room } from "../api/rooms";
+import { uploadAvatar } from "../api/auth";
 import { ApiError } from "../api/client";
+import { Avatar } from "../components/Avatar";
 
 export function HomePage() {
-  const { username, logout } = useAuth();
+  const { username, avatar, setAvatar, logout } = useAuth();
 
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
@@ -13,6 +15,9 @@ export function HomePage() {
 
   const [newRoomName, setNewRoomName] = useState("");
   const [creating, setCreating] = useState(false);
+
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
 
   async function loadRooms() {
     setLoading(true);
@@ -48,12 +53,49 @@ export function HomePage() {
     }
   }
 
+  async function handleAvatarChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    // input'ni darhol tozalaymiz, aks holda bir xil faylni qayta tanlab bo'lmaydi
+    event.target.value = "";
+    if (!file) return;
+
+    setUploading(true);
+    setError(null);
+    try {
+      const me = await uploadAvatar(file);
+      setAvatar(me.avatar);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Avatarni yuklab bo'lmadi.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-4">
           <h1 className="text-lg font-semibold text-slate-900">Messenger</h1>
           <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => avatarInputRef.current?.click()}
+              disabled={uploading}
+              title="Avatarni o'zgartirish"
+              className="group relative rounded-full transition hover:opacity-80 disabled:opacity-50"
+            >
+              <Avatar src={avatar} username={username ?? ""} />
+              <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-indigo-600 px-1 text-[10px] leading-4 text-white">
+                {uploading ? "…" : "+"}
+              </span>
+            </button>
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={handleAvatarChange}
+              className="hidden"
+            />
             <span className="text-sm text-slate-600">{username}</span>
             <button
               onClick={logout}
